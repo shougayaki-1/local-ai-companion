@@ -1,0 +1,2 @@
+# Benchmark
+Whisper small/medium/large-v3-turbo候補、Ollama単一/役割分担、Mac/Windows/分散を比較。日本語自然さ、面白さ、人格、判断、初回token、生成速度、メモリ、ASR精度。目標（未測定）発話終了→返信開始中央値4秒/P95 8秒、投稿99%以上、呼びかけ95%以上、不要割込5%以下、Worker復旧30秒、UI初期1秒、待機CPU平均3%以下。テキスト投稿とTTS開始は別計測。
