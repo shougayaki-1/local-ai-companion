@@ -1,0 +1,2 @@
+# Distributed
+Mac Metal/MLX Whisper、Windows CUDA/faster-whisper、両方Ollama。Controllerは任意OS、Workerのみ自動切替。手動割当と性能・負荷・モデル可用性に基づく自動割当。heartbeat、timeout、task ID、冪等性、再試行、再接続、互換性検査、暗号化ペアリング。Controller停止時は再起動復旧。GPU競合・電源状態を考慮。単独運転も必須。
