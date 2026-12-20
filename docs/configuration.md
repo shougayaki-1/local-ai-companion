@@ -19,3 +19,6 @@
 既定の `os_store` は、固定の Discord 用スロットを読める資格情報プロバイダーの注入が必要。macOS Keychain / Windows Credential Manager の実装・互換性はまだ対象外で、プロバイダーが未接続なら失敗する。ローカル開発で明示的に `environment` を選んだ場合に限り、注入された環境マッピングから `LOCAL_AI_COMPANION_DISCORD_BOT_TOKEN` だけを読む。暗黙の代替・環境全体の出力はない。`DiscordToken` は文字列化時に値を隠し、Discord接続アダプターだけが明示的に値を取り出す。ログ・LLM・ネットワーク監視へ値を渡さない。
 
 スモーク: `python -m unittest discover -s tests -p test_config.py`。合成値のみ。
+
+手元の設定ファイルは `python -m apps.controller --validate-config settings.json` で事前確認できる。
+設定値の表示、資格情報の取得、サービス起動は行わない。不正または読み取り不能なら終了コード1。
