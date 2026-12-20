@@ -64,3 +64,30 @@ class StoreTest(unittest.TestCase):
                 open_store(newer)
             with closing(sqlite3.connect(newer)) as connection:
                 self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION + 1)
+
+    def test_synthetic_snapshot_restores_fts_and_schema_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            original = Path(directory) / "synthetic.sqlite3"
+            restored = Path(directory) / "restored.sqlite3"
+            with closing(sqlite3.connect(":memory:")) as snapshot:
+                with closing(open_store(original)) as source:
+                    with source:
+                        source.execute(
+                            "INSERT INTO memory_search(rowid, text) VALUES (?, ?)",
+                            (29, "synthetic recovery fixture"),
+                        )
+                    source.backup(snapshot)
+                    with source:
+                        source.execute("DROP TABLE memory_search")
+                with self.assertRaises(StoreError):
+                    open_store(original)
+                with closing(sqlite3.connect(restored)) as target:
+                    snapshot.backup(target)
+            with closing(open_store(restored)) as connection:
+                result = connection.execute(
+                    "SELECT rowid FROM memory_search WHERE memory_search MATCH ?",
+                    ("recovery",),
+                ).fetchall()
+                self.assertEqual(result, [(29,)])
+                self.assertEqual(connection.execute("PRAGMA application_id").fetchone()[0], APPLICATION_ID)
+                self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
