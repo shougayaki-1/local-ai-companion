@@ -1,0 +1,2 @@
+# Release
+macOS app/dmg、Windows exe/installer。環境検出、役割、Discord設定、モデル準備、benchmark、接続試験。自動起動、待機時モデル解放、VC中アイドルスリープ抑制、OS電源動作尊重。GitHub Actions/Releases、Stable/Beta、VC中更新禁止、署名/ハッシュ検証、DB互換ロールバック。OS信頼署名は費用未確定、警告可能性あり。原則無料。
