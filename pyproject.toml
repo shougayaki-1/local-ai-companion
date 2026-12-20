@@ -1,0 +1,6 @@
+[project]
+name = "local-ai-companion"
+version = "0.1.0"
+description = "Local-first Discord companion development workspace"
+requires-python = ">=3.12"
+dependencies = []
