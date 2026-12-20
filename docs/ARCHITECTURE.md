@@ -1,0 +1,2 @@
+# Architecture
+Python 3.12/FastAPI/discord.py音声受信拡張候補、React TypeScript Vite MUI（Material 3調整）、SQLite FTS5、WebSocket、Tauri 2。apps/controller, worker, web, desktop; packages/conversation,speech,memory,scheduler,protocol,security; tests,benchmarks,docs,scripts。ControllerのみDiscord接続・DB・最終投稿権限。WorkerはASR/LLMタスク。入力同意確認→VAD→ASR→文脈→LLM→鮮度/発話/頻度検査→投稿→記憶。音声ライブラリはPoC後確定。
