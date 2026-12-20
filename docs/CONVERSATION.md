@@ -1,0 +1,2 @@
+# Conversation
+LLM構造化出力 should_speak,message,next_interval_seconds,priority,memory_candidates。Controllerが検証・最終決定。呼びかけ優先、自然な沈黙、1–2文、過剰な質問・絵文字・Markdown・メンションを避ける。人格名、呼称、ユーモア、活力、丁寧さ、好奇心、独自promptを設定。話題変更時破棄、Bot音声除外、同時発話の時系列統合。VCテキスト入力も対応。既存TTSでは再生中断保証なし。
