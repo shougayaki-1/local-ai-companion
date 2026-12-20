@@ -4,7 +4,7 @@ import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
 
-from apps.worker.ollama import OllamaClient, OllamaError
+from apps.worker.ollama import MUSE_GLIMMER_MODEL, OllamaClient, OllamaError
 from apps.worker.ollama_benchmark import main, measure
 
 
@@ -47,3 +47,21 @@ class OllamaTests(unittest.TestCase):
             OllamaClient(transport=lambda *args: (200, b"x" * (128 * 1024 + 1))).version()
         with self.assertRaisesRegex(OllamaError, "did not complete"):
             OllamaClient(transport=lambda *args: (200, b'{"done":false}')).generate("model", "short")
+
+    def test_muse_uses_low_latency_reply_without_changing_other_models(self):
+        requests = []
+        def fake(host, port, timeout, method, path, body):
+            requests.append(json.loads(body))
+            return 200, b'{"done":true,"response":"56","thinking":"not a public reply"}'
+
+        client = OllamaClient(transport=fake)
+        self.assertEqual(client.generate(MUSE_GLIMMER_MODEL, "7x8").text, "56")
+        self.assertIs(requests[-1]["think"], False)
+        self.assertEqual(requests[-1]["options"], {"num_predict": 64})
+        client.generate("another:model", "7x8")
+        self.assertNotIn("think", requests[-1])
+
+    def test_empty_reply_is_not_success(self):
+        client = OllamaClient(transport=lambda *args: (200, b'{"done":true,"response":"   "}'))
+        with self.assertRaisesRegex(OllamaError, "empty reply"):
+            client.generate(MUSE_GLIMMER_MODEL, "7x8")
