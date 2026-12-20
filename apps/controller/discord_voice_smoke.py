@@ -99,6 +99,18 @@ class _DiscordPyAdapter:
         self.member = None
         self.voice_client = None
 
+    def _dedicated_guild(self):
+        # discord.py populates Client.guilds from Gateway READY, including
+        # unavailable guilds. Never filter those out before checking scope.
+        if self.gateway is None or self.gateway.done() or not self.client.is_ready():
+            raise SmokeError("test_guild_membership_unverified")
+        guilds = self.client.guilds
+        if len(guilds) != 1 or str(guilds[0].id) != self.target.guild_id:
+            raise SmokeError("test_guild_membership_mismatch")
+        if guilds[0].unavailable is not False:
+            raise SmokeError("test_guild_membership_unverified")
+        return guilds[0]
+
     async def open(self) -> None:
         await self.client.login(self.token.reveal_for_transport())
         user = self.client.user
@@ -106,8 +118,8 @@ class _DiscordPyAdapter:
             raise SmokeError("unexpected_discord_bot")
         self.gateway = asyncio.create_task(self.client.connect(reconnect=False))
         await self.client.wait_until_ready()
-        guild = self.client.get_guild(int(self.target.guild_id))
-        channel = guild.get_channel(int(self.target.channel_id)) if guild is not None else None
+        guild = self._dedicated_guild()
+        channel = guild.get_channel(int(self.target.channel_id))
         if not isinstance(channel, self.discord.VoiceChannel) or str(channel.guild.id) != self.target.guild_id:
             raise SmokeError("unexpected_discord_test_channel")
         member = guild.me
@@ -127,6 +139,7 @@ class _DiscordPyAdapter:
         return VoiceState(str(voice.channel.id), voice.self_mute, voice.self_deaf)
 
     async def join_silent(self) -> None:
+        self._dedicated_guild()
         if self.channel is None or self.state().channel_id is not None:
             raise SmokeError("bot_already_in_voice")
         self.voice_client = await self.channel.connect(
