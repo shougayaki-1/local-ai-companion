@@ -1,0 +1,2 @@
+# UI
+日本語・青基調・Material 3。ホーム、会話モニター、人格、モデル、ノード、記憶、Discord、システム。Web PC/スマホ、Discord join/leave/pause/resume/quiet/talk/status/privacy/forgetme、OS常駐UI。V1→V2→V3必須。評価: 美しさ25、操作理解25、情報密度20、操作数15、レスポンシブ10、一貫性5。
