@@ -55,7 +55,15 @@ class TestTarget:
             raise PreflightError("invalid_test_target")
 
 
-def _request(path: str, token: DiscordToken) -> tuple[int, bytes]:
+def _request(
+    path: str, token: DiscordToken, *, post_body: bytes | None = None
+) -> tuple[int, bytes]:
+    path_pattern = r"/channels/([1-9][0-9]{0,19})"
+    if post_body is not None:
+        if re.fullmatch(path_pattern + r"/messages", path) is None or len(post_body) > 2048:
+            raise PreflightError("invalid_discord_request")
+    elif path != "/users/@me" and re.fullmatch(path_pattern, path) is None:
+        raise PreflightError("invalid_discord_request")
     # TLS hostname/certificate verification stays on. Constructing this context
     # explicitly avoids enabling TLS key logging from the ambient environment.
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -65,17 +73,18 @@ def _request(path: str, token: DiscordToken) -> tuple[int, bytes]:
     deadline = time.monotonic() + _TIMEOUT
     response = None
     try:
-        connection.request(
-            "GET",
-            _API_PREFIX + path,
-            headers={
-                "Authorization": "Bot " + token.reveal_for_transport(),
-                "User-Agent": _USER_AGENT,
-                "Accept": "application/json",
-                "Accept-Encoding": "identity",
-                "Connection": "close",
-            },
-        )
+        headers = {
+            "Authorization": "Bot " + token.reveal_for_transport(),
+            "User-Agent": _USER_AGENT,
+            "Accept": "application/json",
+            "Accept-Encoding": "identity",
+            "Connection": "close",
+        }
+        if post_body is None:
+            connection.request("GET", _API_PREFIX + path, headers=headers)
+        else:
+            headers["Content-Type"] = "application/json"
+            connection.request("POST", _API_PREFIX + path, body=post_body, headers=headers)
         sock = connection.sock
         if sock is None:
             raise PreflightError("discord_connection_failed")
