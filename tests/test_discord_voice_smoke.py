@@ -1,9 +1,11 @@
 from contextlib import redirect_stderr
 import io
 import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 from apps.controller.discord_preflight import TestTarget
-from apps.controller.discord_voice_smoke import SmokeError, VoiceState, main, run_smoke
+from apps.controller.discord_voice_smoke import SmokeError, VoiceState, _DiscordPyAdapter, main, run_smoke
 
 TARGET = TestTarget("100", "200", "300", "voice")
 
@@ -72,3 +74,43 @@ class ExplicitOptInTest(unittest.TestCase):
             )
         self.assertEqual(result, 2)
         self.assertIn("private_voice_confirmation_required", stderr.getvalue())
+
+class DedicatedGuildTest(unittest.IsolatedAsyncioTestCase):
+    @staticmethod
+    def adapter(guilds, *, ready=True, gateway_done=False):
+        adapter = _DiscordPyAdapter.__new__(_DiscordPyAdapter)
+        adapter.target = TARGET
+        adapter.gateway = SimpleNamespace(done=lambda: gateway_done)
+        adapter.client = SimpleNamespace(guilds=guilds, is_ready=lambda: ready)
+        adapter.member = SimpleNamespace(voice=None)
+        adapter.channel = SimpleNamespace(connect=AsyncMock())
+        return adapter
+
+    async def test_exact_available_target_joins_once(self):
+        guild = SimpleNamespace(id=200, unavailable=False)
+        adapter = self.adapter([guild])
+        await adapter.join_silent()
+        adapter.channel.connect.assert_awaited_once()
+        self.assertTrue(adapter.channel.connect.call_args.kwargs["self_deaf"])
+        self.assertTrue(adapter.channel.connect.call_args.kwargs["self_mute"])
+
+    async def test_missing_wrong_multiple_or_unavailable_guild_never_joins(self):
+        target = SimpleNamespace(id=200, unavailable=False)
+        other = SimpleNamespace(id=400, unavailable=True)
+        unavailable = SimpleNamespace(id=200, unavailable=True)
+        unknown = SimpleNamespace(id=200, unavailable=None)
+        for guilds in ([], [other], [target, other], [unavailable], [unknown]):
+            with self.subTest(guilds=guilds):
+                adapter = self.adapter(guilds)
+                with self.assertRaisesRegex(SmokeError, "test_guild_membership_"):
+                    await adapter.join_silent()
+                adapter.channel.connect.assert_not_awaited()
+
+    async def test_unready_or_closed_gateway_never_joins(self):
+        guild = SimpleNamespace(id=200, unavailable=False)
+        for opts in ({"ready": False}, {"gateway_done": True}):
+            with self.subTest(opts=opts):
+                adapter = self.adapter([guild], **opts)
+                with self.assertRaisesRegex(SmokeError, "test_guild_membership_unverified"):
+                    await adapter.join_silent()
+                adapter.channel.connect.assert_not_awaited()
