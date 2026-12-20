@@ -8,6 +8,10 @@ import re
 import time
 
 
+MUSE_GLIMMER_MODEL = "muse-glimmer-1.5:latest"
+_MUSE_GLIMMER_ALIASES = frozenset({MUSE_GLIMMER_MODEL, "muse-glimmer-1.5"})
+
+
 _LOOPBACKS = frozenset({"127.0.0.1", "::1"})
 _MAX_REQUEST = 16 * 1024
 _MAX_RESPONSE = 128 * 1024
@@ -130,15 +134,21 @@ class OllamaClient:
         if not isinstance(prompt, str) or not prompt or len(prompt) > _MAX_REQUEST:
             raise ValueError("invalid Ollama prompt")
         started = time.monotonic()
-        data = self._json("POST", "/api/generate", {
+        payload = {
             "model": model,
             "prompt": prompt,
             "stream": False,
             "options": {"num_predict": 64},
-        })
+        }
+        if model in _MUSE_GLIMMER_ALIASES:
+            # Preserve the short reply budget for Muse, rather than spending it on thinking.
+            payload["think"] = False
+        data = self._json("POST", "/api/generate", payload)
         elapsed_ms = (time.monotonic() - started) * 1000
         if data.get("done") is not True or not isinstance(data.get("response"), str):
             raise OllamaError("local Ollama did not complete generation")
+        if not data["response"].strip():
+            raise OllamaError("local Ollama returned an empty reply")
         count = _int_or_none(data.get("eval_count"))
         duration = _int_or_none(data.get("eval_duration"))
         load = _int_or_none(data.get("load_duration"))
