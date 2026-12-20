@@ -29,6 +29,8 @@ class TaskEnvelope:
     kind: TaskKind
 
     def to_bytes(self) -> bytes:
+        if not isinstance(self.task_id, UUID) or not isinstance(self.kind, TaskKind):
+            _invalid()
         return json.dumps(
             {"protocol": PROTOCOL_VERSION, "task_id": str(self.task_id), "kind": self.kind.value},
             separators=(",", ":"),
