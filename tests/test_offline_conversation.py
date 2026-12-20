@@ -47,6 +47,32 @@ class OfflineConversationSmoke(unittest.TestCase):
         self.assertEqual(len(transcripts), 1)
         self.assertEqual(len(deliveries), 1)
 
+    def test_shared_buffer_orders_capture_time_and_clears_on_leave(self):
+        output_contexts = []
+
+        def reason(history, why):
+            output_contexts.append(history)
+            return MockDecision(False, "")
+
+        flow = OfflineConversation(
+            transcribe=lambda probe: probe.decode("ascii"), reason=reason,
+            sink=lambda post: self.fail("silent decision must not reach a sink"),
+            is_command_allowed=lambda cmd: True, fake_delivery_enabled=True,
+        )
+        self.assertEqual(flow.dispatch(VoiceCommand("join", "guild", "operator", "123")), "joined")
+        self.assertTrue(flow.set_speech_consent("123", "person", True))
+        permit = flow.begin_capture("123", "person", is_bot=False)
+        self.assertTrue(flow.receive(permit, 9, b"second"))
+        self.assertTrue(flow.receive(permit, 1, b"first"))
+        self.assertIsNone(flow.consider(addressed=True))
+        self.assertEqual([(turn.occurred_ns, turn.text) for turn in output_contexts[0]],
+                         [(1_000_000, "first"), (9_000_000, "second")])
+        self.assertEqual(flow.dispatch(VoiceCommand("leave", "guild", "operator")), "left")
+        self.assertEqual(flow.dispatch(VoiceCommand("join", "guild", "operator", "123")), "joined")
+        self.assertFalse(flow.receive(permit, 10, b"stale"))
+        self.assertIsNone(flow.consider(addressed=True))
+        self.assertEqual(len(output_contexts), 1)
+
     def test_decision_is_discarded_when_consent_is_revoked(self):
         deliveries = []
 

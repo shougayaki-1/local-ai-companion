@@ -1,20 +1,13 @@
 """Synchronous, injected demonstration of the conversation path; no live adapters."""
 
-from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 
 from apps.controller.voice_commands import VoiceCommand, VoiceCommands
 from packages.conversation.discord_text import DiscordTextOutput, PostStatus, TextPost
+from packages.memory.short_term import MAX_TEXT_CHARS, ShortTermMemory, Turn
 from packages.scheduler.speech_schedule import DecisionReason, SpeechSchedule
 from packages.speech.voice_ingress import CapturePermit, VoiceIngress
-
-
-@dataclass(frozen=True, slots=True)
-class ContextTurn:
-    speaker_id: str
-    timestamp_ms: int
-    text: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,6 +25,7 @@ class _ConversationPort:
         if not session._ingress.join(channel_id):
             return False
         session._channel = channel_id
+        session._memory_session = session._memory.start()
         session._schedule.join()
         session._revision += 1
         return True
@@ -41,7 +35,9 @@ class _ConversationPort:
         session._ingress.leave()
         session._schedule.leave()
         session._channel = None
-        session._turns.clear()
+        if session._memory_session is not None:
+            session._memory.leave(session._memory_session)
+        session._memory_session = None
         session._revision += 1
 
     def pause(self) -> None:
@@ -68,7 +64,7 @@ class OfflineConversation:
         self,
         *,
         transcribe: Callable[[bytes], str],
-        reason: Callable[[tuple[ContextTurn, ...], DecisionReason], MockDecision],
+        reason: Callable[[tuple[Turn, ...], DecisionReason], MockDecision],
         sink: Callable[[TextPost], bool],
         is_command_allowed: Callable[[VoiceCommand], bool] | None = None,
         schedule: SpeechSchedule | None = None,
@@ -81,7 +77,8 @@ class OfflineConversation:
         self._schedule = schedule if schedule is not None else SpeechSchedule()
         self._channel: str | None = None
         self._revision = 0
-        self._turns: deque[ContextTurn] = deque(maxlen=40)
+        self._memory = ShortTermMemory()
+        self._memory_session: int | None = None
         self._ingress = VoiceIngress(self._accept_frame)
         self._commands = VoiceCommands(_ConversationPort(self), is_allowed=is_command_allowed)
 
@@ -91,10 +88,8 @@ class OfflineConversation:
     def set_speech_consent(self, channel_id: str, speaker_id: str, granted: bool) -> bool:
         if not self._ingress.set_speech_consent(channel_id, speaker_id, granted):
             return False
-        if not granted:
-            self._turns = deque(
-                (turn for turn in self._turns if turn.speaker_id != speaker_id), maxlen=40
-            )
+        if not granted and self._memory_session is not None:
+            self._memory.revoke(self._memory_session, speaker_id)
             self._schedule.topic_changed()
         self._revision += 1
         return True
@@ -112,6 +107,13 @@ class OfflineConversation:
         self._schedule.topic_changed()
 
     def _accept_frame(self, speaker_id: str, timestamp_ms: int, probe: bytes) -> None:
+        session = self._memory_session
+        if session is None:
+            return
+        # VoiceIngress calls this only after positive human/consent checks.
+        stamp = self._memory.grant(session, speaker_id, is_bot=False)
+        if stamp is None:
+            return
         revision = self._revision
         try:
             transcript = self._transcribe(probe)
@@ -120,16 +122,19 @@ class OfflineConversation:
         # A helper may invalidate the local session even during this mock call.
         if self._revision != revision or type(transcript) is not str:
             return
-        text = transcript[:2000].strip()
-        if text:
-            self._turns.append(ContextTurn(speaker_id, timestamp_ms, text))
+        text = transcript[:MAX_TEXT_CHARS].strip()
+        if self._memory.append(stamp, occurred_ns=timestamp_ms * 1_000_000, text=text, is_bot=False):
             self._revision += 1
 
     def consider(
         self, *, addressed: bool = False, speaking: bool = False, fresh: bool = True
     ) -> PostStatus | None:
         channel = self._channel
-        if channel is None or not self._turns:
+        session = self._memory_session
+        if channel is None or session is None:
+            return None
+        context = self._memory.context(session)
+        if not context:
             return None
         ticket = self._schedule.request(addressed=addressed, speaking=speaking, fresh=fresh)
         if ticket is None:
@@ -137,7 +142,7 @@ class OfflineConversation:
         revision = self._revision
         decision = None
         try:
-            decision = self._reason(tuple(self._turns), ticket.reason)
+            decision = self._reason(context, ticket.reason)
         except Exception:
             pass
         finally:
