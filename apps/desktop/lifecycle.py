@@ -3,6 +3,7 @@
 import sys
 
 from apps.desktop.tray import Tray
+from apps.desktop.mac_status import OPEN, PARK, QUIT, create_status_item
 
 
 def create_tray(root, session):
@@ -41,6 +42,7 @@ class MacDock:
         root.protocol("WM_DELETE_WINDOW", self._quit)
         root.bind("<Unmap>", self._unmap, add="+")
         root.bind("<Map>", self._map, add="+")
+        self._status = create_status_item()
 
     def _unmap(self, event):
         # Children (e.g. combo boxes) can send events to the same binding.
@@ -81,12 +83,30 @@ class MacDock:
     def poll(self):
         if self._closed:
             return True
+        if self._status is not None:
+            while self._status.actions:
+                action = self._status.actions.popleft()
+                if action == QUIT:
+                    self._quit()
+                    return True
+                if action == PARK:
+                    self.park()
+                elif action == OPEN:
+                    self.restore()
         # Also handle native Dock transitions without a Tk Map/Unmap event.
         state = self.root.state()
         if state == "iconic" and not self.hidden:
             self._stop()
         elif state in ("normal", "zoomed") and self.hidden:
             self._restored()
+        if self._status is not None:
+            session = self.session
+            try:
+                self._status.update(session.allowed, session.recognizing, session.responding,
+                                    session.job is not None)
+            except Exception:
+                self._status.close()
+                self._status = None
         return False
 
     def _quit(self):
@@ -99,3 +119,6 @@ class MacDock:
             self._closed = True
             self.session.consent(False)
             self.hidden = False
+            if self._status is not None:
+                self._status.close()
+                self._status = None

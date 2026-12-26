@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from apps.desktop.lifecycle import create_tray
+from apps.desktop.mac_status import OPEN, PARK, QUIT, _target_class, create_status_item
 from apps.desktop.tray import Tray
 from apps.desktop.voice_console import Session
 
@@ -24,7 +25,7 @@ class LifecycleTests(unittest.TestCase):
     def mac(self):
         self.menu = Mock()
         tkinter = SimpleNamespace(Menu=Mock(side_effect=[Mock(), self.menu]), TclError=RuntimeError)
-        with patch.dict(sys.modules, {"tkinter": tkinter}), patch.object(sys, "platform", "darwin"):
+        with patch.dict(sys.modules, {"tkinter": tkinter, "AppKit": None}), patch.object(sys, "platform", "darwin"):
             self.dock = create_tray(self.root, self.session)
         self.native = dict(call.args for call in self.root.createcommand.call_args_list)
         self.events = dict(call.args for call in self.root.bind.call_args_list)
@@ -100,3 +101,76 @@ class LifecycleTests(unittest.TestCase):
         self.assertTrue(self.dock.poll())
         self.root.destroy.assert_called_once()
         self.root.deiconify.assert_not_called()
+
+    def status_item(self, *, fail=False):
+        class FakeObject:
+            @classmethod
+            def alloc(cls):
+                return cls()
+
+            def init(self):
+                return self
+
+        self.bar = Mock()
+        self.item = self.bar.statusItemWithLength_.return_value
+        self.button = self.item.button.return_value
+        if fail:
+            self.button.setTitle_.side_effect = RuntimeError()
+        kit = Mock()
+        kit.NSStatusBar.systemStatusBar.return_value = self.bar
+        menu = kit.NSMenu.alloc.return_value.initWithTitle_.return_value
+        self.summary, *self.entries = [Mock() for _ in range(4)]
+        menu.addItemWithTitle_action_keyEquivalent_.side_effect = [self.summary, *self.entries]
+        modules = {"AppKit": kit, "Foundation": SimpleNamespace(NSObject=FakeObject),
+                   "objc": SimpleNamespace(IBAction=lambda fn: fn)}
+        _target_class.cache_clear()
+        self.addCleanup(_target_class.cache_clear)
+        with patch.dict(sys.modules, modules):
+            return create_status_item()
+
+    def click(self, action):
+        entry = self.entries[action - 1]
+        entry.setTag_.assert_called_once_with(action)
+        entry.tag.return_value = action
+        target = entry.setTarget_.call_args.args[0]
+        target.companionAction_(entry)
+
+    def test_status_commands_are_dispatched_by_tk(self):
+        self.mac()
+        self.assertIsNone(self.dock._status)
+        self.dock._status = self.status_item()
+        self.dock.poll()
+        self.button.setTitle_.assert_called_with("AI 処理中")
+        self.summary.setTitle_.assert_called_with("同意あり • 入力オフ • 返信オン")
+        self.click(PARK)
+        self.root.iconify.assert_not_called()
+        self.root.state.return_value = "iconic"
+        self.dock.poll()
+        self.root.iconify.assert_called_once()
+        self.assert_stopped()
+        self.button.setTitle_.assert_called_with("AI 停止")
+        self.click(OPEN)
+        self.root.state.return_value = "normal"
+        self.dock.poll()
+        self.root.deiconify.assert_called_once()
+        self.assertFalse(self.session.allowed)
+        self.click(QUIT)
+        self.assertTrue(self.dock.poll())
+        self.dock.close()
+        self.bar.removeStatusItem_.assert_called_once_with(self.item)
+        self.root.destroy.assert_called_once()
+
+    def test_status_setup_failure_removes_partial_item(self):
+        self.assertIsNone(self.status_item(fail=True))
+        self.bar.removeStatusItem_.assert_called_once_with(self.item)
+
+    def test_status_update_failure_leaves_dock_usable(self):
+        self.mac()
+        self.dock._status = self.status_item()
+        self.button.setTitle_.side_effect = RuntimeError()
+        self.assertFalse(self.dock.poll())
+        self.assertIsNone(self.dock._status)
+        self.bar.removeStatusItem_.assert_called_once_with(self.item)
+        self.dock.park()
+        self.root.iconify.assert_called_once()
+        self.assert_stopped()
