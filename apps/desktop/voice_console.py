@@ -188,7 +188,6 @@ def main():
     root = tk.Tk()
     root.title("Local AI Companion")
     root.configure(bg="#edf4ff")
-    root.minsize(650, 560)
     pool = ThreadPoolExecutor(max_workers=1)
     session = Session(pool.submit)
     tray = create_tray(root, session)
@@ -333,6 +332,9 @@ def main():
         refresh_id = root.after(500 if tray.hidden else 80, refresh)
 
     refresh()
+    # Include the reply area and footer in the minimum size at the active DPI.
+    root.update_idletasks()
+    root.minsize(max(650, root.winfo_reqwidth()), max(560, root.winfo_reqheight()))
     try:
         root.mainloop()
     finally:
