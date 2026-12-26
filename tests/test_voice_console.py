@@ -97,3 +97,25 @@ class ConsoleTests(unittest.TestCase):
         self.assertNotIn("private", self.s.status)
         self.s.receive(ui.SAMPLES[0])
         self.assertEqual(len(self.calls), 2)
+
+    def test_new_selection_cannot_send_old_text(self):
+        self.start()
+        self.finish(b"wav")
+        self.finish("old")
+        self.s.set_reply(True)
+        self.s.sample_changed()
+        self.s.ask()
+        self.assertFalse(self.s.text or self.s.answer or self.s.job)
+
+    def test_restart_waits_without_reviving_old_result(self):
+        self.start()
+        old = self.s.job
+        self.s.consent(False)
+        pending = Future()
+        self.s.submit = lambda fn, data: pending
+        self.start()
+        old.set_result(b"stale")
+        self.s.poll()
+        self.assertIn("終了待ち", self.s.status)
+        self.assertIs(self.s.job, pending)
+        self.assertFalse(self.s.text)

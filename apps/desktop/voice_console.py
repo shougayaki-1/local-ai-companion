@@ -85,7 +85,14 @@ class Session:
             self.answer = ""
             if self.job and self.stage == "Muse":
                 self._cancel()
+            if self.text:
                 self.status = "返信停止中"
+
+    def sample_changed(self):
+        self._cancel()
+        self.text = self.answer = ""
+        if self.recognizing:
+            self.status = "例文を変更しました。再度受信してください"
 
     def _start(self, stage, fn, data):
         self.stage = stage
@@ -109,7 +116,11 @@ class Session:
             self._start("Muse", reply, self.text)
 
     def poll(self):
-        if not self.job or not self.job.done():
+        if not self.job:
+            return
+        if not self.job.done():
+            state = "処理中" if self.job.running() else "前の処理の終了待ち"
+            self.status = self.stage + " • " + state
             return
         job, self.job = self.job, None
         try:
@@ -168,6 +179,7 @@ def main():
 
     sample = ttk.Combobox(panel, values=SAMPLES, state="readonly", font=("Yu Gothic UI", 12))
     sample.current(0)
+    sample.bind("<<ComboboxSelected>>", lambda event: session.sample_changed())
     sample.pack(fill="x", pady=6)
     actions = tk.Frame(panel, bg="white")
     actions.pack(fill="x", pady=6)
@@ -184,6 +196,7 @@ def main():
 
     def refresh():
         session.poll()
+        sample.configure(state="disabled" if session.job else "readonly")
         for i, value in enumerate((session.allowed, session.recognizing, session.responding)):
             button, var = switches[i]
             var.set(value)
