@@ -9,6 +9,7 @@ import time
 from apps.worker.ollama import MUSE_GLIMMER_MODEL, OllamaClient
 from packages.speech.voice_ingress import VoiceIngress
 from packages.speech.vad import trim_wav
+from apps.desktop.tray import Tray
 
 MODELS = (MUSE_GLIMMER_MODEL, "qwen3.5:9b")
 
@@ -174,6 +175,7 @@ def main():
     root.minsize(620, 530)
     pool = ThreadPoolExecutor(max_workers=1)
     session = Session(pool.submit)
+    tray = Tray(root, session)
     panel = tk.Frame(root, bg="white", padx=24, pady=18)
     panel.pack(fill="both", expand=True, padx=18, pady=18)
 
@@ -183,7 +185,19 @@ def main():
         widget.pack(fill="x", pady=4)
         return widget
 
-    label("音声テスト", 19)
+    header = tk.Frame(panel, bg="white")
+    header.pack(fill="x")
+    tk.Label(header, text="音声テスト", font=("Yu Gothic UI", 19),
+             bg="white", fg="#183966").pack(side="left")
+    def park_window():
+        for button, var in switches:
+            var.set(False)
+            button.configure(state="disabled")
+        tray.park()
+
+    park = ttk.Button(header, text="全停止してトレイへ", command=park_window)
+    park.pack(side="right")
+    label("トレイ格納時に同意を撤回します。開始済みの処理は終了まで残る場合があります。", 10)
     label("合成音声のみ   /   マイク・Discord 未接続   /   ファイル保存なし")
     controls = tk.Frame(panel, bg="white")
     controls.pack(fill="x", pady=8)
@@ -219,6 +233,9 @@ def main():
     answer = label("", 13)
 
     def refresh():
+        if tray.poll():
+            return
+        park.configure(state="disabled" if tray.process else "normal")
         session.poll()
         sample.configure(state="disabled" if session.job else "readonly")
         models.configure(state="disabled" if session.job else "readonly")
@@ -226,13 +243,14 @@ def main():
         for i, value in enumerate((session.allowed, session.recognizing, session.responding)):
             button, var = switches[i]
             var.set(value)
-            button.configure(state="normal" if not i or session.allowed else "disabled")
+            enabled = tray.process is None and (not i or session.allowed)
+            button.configure(state="normal" if enabled else "disabled")
         receive.configure(state="normal" if session.recognizing and not session.job else "disabled")
         ask.configure(state="normal" if session.responding and session.text and not session.job else "disabled")
         status.configure(text=session.status)
         transcript.configure(text=session.text or "—")
         answer.configure(text=session.answer or "—")
-        root.after(80, refresh)
+        root.after(500 if tray.hidden else 80, refresh)
 
     refresh()
     try:
@@ -240,6 +258,7 @@ def main():
     finally:
         session.consent(False)
         pool.shutdown(wait=False, cancel_futures=True)
+        tray.close()
 
 
 if __name__ == "__main__":
