@@ -55,7 +55,7 @@ class HistoryView:
             for index, (text, answer, model) in enumerate(self._turns):
                 if index:
                     body.insert("end", "\n\n")
-                body.insert("end", "合成音声  ", "speaker")
+                body.insert("end", "入力  ", "speaker")
                 body.insert("end", text)
                 body.insert("end", f"\n{model}  ", "speaker")
                 body.insert("end", answer)

@@ -38,6 +38,12 @@ class LifecycleTests(unittest.TestCase):
     def test_windows_keeps_the_existing_helper(self):
         with patch.object(sys, "platform", "win32"):
             self.assertIsInstance(create_tray(self.root, self.session), Tray)
+        on_hide = self.root.bind.call_args.args[1]
+        self.root.state.return_value = "iconic"
+        on_hide(SimpleNamespace(widget=Mock()))
+        self.assertTrue(self.session.allowed)
+        on_hide(SimpleNamespace(widget=self.root))
+        self.assert_stopped()
 
     def test_app_menu_stops_before_iconify_and_reopen_needs_consent(self):
         self.mac()

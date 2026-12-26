@@ -8,6 +8,11 @@ from apps.desktop.tray import Tray
 def create_tray(root, session):
     if sys.platform == "darwin":
         return MacDock(root, session)
+    def on_hide(event):
+        if event.widget is root and root.state() == "iconic":
+            session.consent(False)
+
+    root.bind("<Unmap>", on_hide, add="+")
     return Tray(root, session)
 
 
