@@ -53,6 +53,8 @@ class ConsoleTests(unittest.TestCase):
             payload = json.loads(body)
             self.assertEqual(payload["model"], ui.MUSE_GLIMMER_MODEL)
             self.assertFalse(payload["think"])
+            self.assertEqual(payload["keep_alive"], 0)
+            self.assertEqual(payload["options"]["num_ctx"], 2048)
             self.assertIn(data, payload["prompt"])
             return 200, b'{"done":true,"response":"hello"}'
 
@@ -69,6 +71,27 @@ class ConsoleTests(unittest.TestCase):
         self.s.set_recognition(True)
         self.finish(b"late")
         self.assertEqual(len(self.calls), 1)
+
+    def test_silence_never_reaches_asr(self):
+        with patch.object(ui, "trim_wav", return_value=b""), patch.object(ui, "speech") as speech:
+            self.assertEqual(ui.recognize(b"quiet"), "")
+            speech.assert_not_called()
+
+    def test_model_selection_is_explicit_and_locked_during_generation(self):
+        self.start()
+        self.finish(b"wav")
+        self.finish("hello")
+        self.s.set_reply(True)
+        self.s.select_model("other")
+        self.assertEqual(self.s.model, ui.MUSE_GLIMMER_MODEL)
+        self.s.select_model("qwen3.5:9b")
+        self.s.ask()
+        self.s.select_model(ui.MUSE_GLIMMER_MODEL)
+        self.assertEqual(self.s.model, "qwen3.5:9b")
+        self.finish("ok")
+        self.s.select_model(ui.MUSE_GLIMMER_MODEL)
+        self.assertFalse(self.s.answer)
+        self.assertEqual(self.s.text, "hello")
 
     def test_revoke_during_asr(self):
         self.start()
