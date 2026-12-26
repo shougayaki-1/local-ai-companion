@@ -8,6 +8,9 @@ import time
 
 from apps.worker.ollama import MUSE_GLIMMER_MODEL, OllamaClient
 from packages.speech.voice_ingress import VoiceIngress
+from packages.speech.vad import trim_wav
+
+MODELS = (MUSE_GLIMMER_MODEL, "qwen3.5:9b")
 
 SAMPLES = ("こんにちは、今日はいい天気ですね。", "好きな食べ物は何ですか。", "明日は何をしましょうか。")
 
@@ -28,18 +31,24 @@ def synthesize(sample):
 
 
 def recognize(wave):
-    return speech("asr", wave).decode().strip()
+    trimmed = trim_wav(wave)
+    if not trimmed:
+        return ""
+    return speech("asr", trimmed).decode().strip()
 
 
-def reply(text):
-    return OllamaClient().generate(
-        MUSE_GLIMMER_MODEL, "日本語で100文字以内で答えてください。\n" + text
+def reply(text, model=MUSE_GLIMMER_MODEL):
+    if model not in MODELS:
+        raise ValueError("unsupported local model")
+    return OllamaClient(timeout=120).generate(
+        model, "日本語で100文字以内で答えてください。\n" + text, transient=True
     ).text.strip()[:100]
 
 
 class Session:
     def __init__(self, submit):
         self.submit = submit
+        self.model = MODELS[0]
         self.gate = VoiceIngress(self._received)
         self.gate.join("local")
         self.allowed = False
@@ -83,7 +92,7 @@ class Session:
         self.responding = self.allowed and enabled
         if not self.responding:
             self.answer = ""
-            if self.job and self.stage == "Muse":
+            if self.job and self.stage == self.model:
                 self._cancel()
             if self.text:
                 self.status = "返信停止中"
@@ -113,7 +122,15 @@ class Session:
     def ask(self):
         if self.responding and self.text and not self.job:
             self.answer = ""
-            self._start("Muse", reply, self.text)
+            model = self.model
+            self._start(model, lambda text: reply(text, model), self.text)
+
+    def select_model(self, model):
+        if model in MODELS and model != self.model and not self.job:
+            self.model = model
+            self.answer = ""
+            if self.text:
+                self.status = "返信先を変更しました • " + model
 
     def poll(self):
         if not self.job:
@@ -125,6 +142,9 @@ class Session:
         job, self.job = self.job, None
         try:
             value = job.result()
+            if value == "" and self.stage == "受信済み / 文字起こし":
+                self.status = "音声を検出できませんでした。別の例文で再試行してください"
+                return
             if not value:
                 raise ValueError()
             if self.stage == "音声合成":
@@ -132,7 +152,7 @@ class Session:
                     raise ValueError()
                 self.gate.end_capture(self.permit)
                 self.permit = None
-            elif self.stage == "Muse":
+            elif self.stage == self.model:
                 self.answer = value
                 self.status = "返信完了"
             else:
@@ -140,7 +160,7 @@ class Session:
                 self.status = "文字起こし完了"
         except Exception:
             self._cancel()
-            hint = "Ollama と Muse の導入を確認" if self.stage == "Muse" else "Windows の日本語音声機能を確認"
+            hint = "Ollama とモデルの導入を確認" if self.stage == self.model else "Windows の日本語音声機能を確認"
             self.status = self.stage + " 失敗 • " + hint
 
 
@@ -170,7 +190,7 @@ def main():
     switches = []
     for title, callback in [("合成音声に同意", session.consent),
                             ("受信・認識", session.set_recognition),
-                            ("Muse 返信", session.set_reply)]:
+                            ("ローカル返信", session.set_reply)]:
         var = tk.BooleanVar()
         button = tk.Checkbutton(controls, text=title, variable=var, bg="white",
                                 command=lambda f=callback, v=var: f(v.get()))
@@ -184,19 +204,25 @@ def main():
     actions = tk.Frame(panel, bg="white")
     actions.pack(fill="x", pady=6)
     receive = ttk.Button(actions, text="合成音声を受信", command=lambda: session.receive(sample.get()))
-    ask = ttk.Button(actions, text="ローカル Muse に質問", command=session.ask)
+    ask = ttk.Button(actions, text="選択したモデルに質問", command=session.ask)
     receive.pack(side="left")
     ask.pack(side="left", padx=8)
     ttk.Button(actions, text="全停止・同意撤回", command=lambda: session.consent(False)).pack(side="right")
     status = label("", 11, "#125cc0")
     label("01   文字起こし", 10, "#125cc0")
     transcript = label("", 13)
-    label("02   Muse Glimmer 1.5", 10, "#125cc0")
+    label("02   返信先 • インストール済みのモデルを選択", 10, "#125cc0")
+    models = ttk.Combobox(panel, values=MODELS, state="readonly")
+    models.current(0)
+    models.bind("<<ComboboxSelected>>", lambda event: session.select_model(models.get()))
+    models.pack(fill="x", pady=4)
     answer = label("", 13)
 
     def refresh():
         session.poll()
         sample.configure(state="disabled" if session.job else "readonly")
+        models.configure(state="disabled" if session.job else "readonly")
+        models.set(session.model)
         for i, value in enumerate((session.allowed, session.recognizing, session.responding)):
             button, var = switches[i]
             var.set(value)

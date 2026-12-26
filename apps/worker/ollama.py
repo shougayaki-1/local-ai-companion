@@ -128,7 +128,7 @@ class OllamaClient:
             raise OllamaError("local Ollama returned an invalid version")
         return version
 
-    def generate(self, model: str, prompt: str) -> Generation:
+    def generate(self, model: str, prompt: str, *, transient: bool = False) -> Generation:
         if not isinstance(model, str) or not _MODEL.fullmatch(model):
             raise ValueError("invalid Ollama model name")
         if not isinstance(prompt, str) or not prompt or len(prompt) > _MAX_REQUEST:
@@ -140,8 +140,11 @@ class OllamaClient:
             "stream": False,
             "options": {"num_predict": 64},
         }
-        if model in _MUSE_GLIMMER_ALIASES:
-            # Preserve the short reply budget for Muse, rather than spending it on thinking.
+        if transient:
+            payload["keep_alive"] = 0
+            payload["options"]["num_ctx"] = 2048
+        if model in _MUSE_GLIMMER_ALIASES or (transient and model == "qwen3.5:9b"):
+            # Reserve the short generation budget for the visible reply.
             payload["think"] = False
         data = self._json("POST", "/api/generate", payload)
         elapsed_ms = (time.monotonic() - started) * 1000
