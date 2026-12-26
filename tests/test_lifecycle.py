@@ -164,6 +164,21 @@ class LifecycleTests(unittest.TestCase):
         self.assertIsNone(self.status_item(fail=True))
         self.bar.removeStatusItem_.assert_called_once_with(self.item)
 
+    def test_failed_open_stays_stopped_and_can_retry(self):
+        self.mac()
+        self.dock._status = self.status_item()
+        self.root.state.return_value = "iconic"
+        self.root.deiconify.side_effect = [RuntimeError(), None]
+        self.click(OPEN)
+        self.assertFalse(self.dock.poll())
+        self.assert_stopped()
+        self.assertTrue(self.dock.hidden)
+        self.click(OPEN)
+        self.root.state.return_value = "normal"
+        self.assertFalse(self.dock.poll())
+        self.assertFalse(self.dock.hidden or self.session.allowed)
+        self.root.lift.assert_called_once()
+
     def test_status_update_failure_leaves_dock_usable(self):
         self.mac()
         self.dock._status = self.status_item()

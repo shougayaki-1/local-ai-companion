@@ -128,6 +128,18 @@ class OllamaClient:
             raise OllamaError("local Ollama returned an invalid version")
         return version
 
+    def installed(self, candidates: tuple[str, ...]) -> tuple[str, ...]:
+        """Return only known choices. Never expose arbitrary service metadata."""
+        models = self._json("GET", "/api/tags").get("models")
+        if not isinstance(models, list):
+            raise OllamaError("invalid local model list")
+        names = set()
+        for item in models:
+            if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+                raise OllamaError("invalid local model entry")
+            names.add(item["name"])
+        return tuple(name for name in candidates if name in names)
+
     def generate(self, model: str, prompt: str, *, transient: bool = False) -> Generation:
         if not isinstance(model, str) or not _MODEL.fullmatch(model):
             raise ValueError("invalid Ollama model name")

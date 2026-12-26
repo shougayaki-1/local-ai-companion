@@ -75,10 +75,14 @@ class MacDock:
     def restore(self):
         if self._closed:
             return
-        if self.hidden or self.root.state() == "iconic":
-            self._restored()
-        self.root.deiconify()
-        self.root.lift()
+        try:
+            if self.hidden or self.root.state() == "iconic":
+                self._restored()
+            self.root.deiconify()
+            self.root.lift()
+        except self._tk_error:
+            self._stop()
+            self.session.status = "復帰できません • 全停止中。再度開いてください"
 
     def poll(self):
         if self._closed:
@@ -94,7 +98,11 @@ class MacDock:
                 elif action == OPEN:
                     self.restore()
         # Also handle native Dock transitions without a Tk Map/Unmap event.
-        state = self.root.state()
+        try:
+            state = self.root.state()
+        except self._tk_error:
+            self._stop()
+            state = "iconic"
         if state == "iconic" and not self.hidden:
             self._stop()
         elif state in ("normal", "zoomed") and self.hidden:
