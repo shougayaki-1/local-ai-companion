@@ -13,6 +13,9 @@ from packages.speech.vad import trim_wav
 from apps.desktop.history import HistoryView
 from apps.desktop.lifecycle import create_tray
 from apps.desktop.preferences import MODELS, SAMPLES, load_preferences, save_preferences
+from apps.desktop.startup import load_startup, save_startup
+
+CHECK = "Ollama 接続確認"
 
 
 def speech(stage, data):
@@ -51,6 +54,7 @@ class Session:
         self.history = history
         self.on_revoke = None
         self.model = MODELS[0]
+        self.available = None
         self.gate = VoiceIngress(self._received)
         self.gate.join("local")
         self.allowed = False
@@ -140,12 +144,23 @@ class Session:
             model = self.model
             self._start(model, lambda text: reply(text, model), self.text)
 
+    def check_connection(self):
+        if not self.job:
+            self.available = None
+            self._start(CHECK, lambda choices: OllamaClient(timeout=4).installed(choices), MODELS)
+
     def select_model(self, model):
         if model in MODELS and model != self.model and not self.job:
             self.model = model
             self.answer = ""
-            if self.text:
-                self.status = "返信先を変更しました • " + model
+            self.status = self.connection_status() if self.available is not None else "返信先を変更しました • " + model
+
+    def connection_status(self):
+        if self.model in self.available:
+            return "接続済み • 返信先を確認しました • " + self.model
+        if self.available:
+            return "接続済み • 「接続・設定」で導入済みの返信先に切り替えてください"
+        return "接続済み • 対応モデルが見つかりません"
 
     def poll(self):
         if not self.job:
@@ -157,6 +172,10 @@ class Session:
         job, self.job = self.job, None
         try:
             value = job.result()
+            if self.stage == CHECK:
+                self.available = value
+                self.status = self.connection_status()
+                return
             if value == "" and self.stage == "受信済み / 文字起こし":
                 self.status = "音声を検出できませんでした。別の例文で再試行してください"
                 return
@@ -177,7 +196,11 @@ class Session:
                 self.status = "文字起こし完了"
         except Exception:
             self._cancel()
-            hint = "Ollama とモデルの導入を確認" if self.stage == self.model else "Windows の日本語音声機能を確認"
+            if self.stage in (self.model, CHECK):
+                self.available = None
+                self.status = "応答を確認できません • Ollama を起動し「接続確認」を押してください"
+                return
+            hint = "Windows の日本語音声機能を確認"
             self.status = self.stage + " 失敗 • " + hint
 
 
@@ -200,6 +223,8 @@ def main():
     log = tk.Frame(tabs, bg="white")
     tabs.add(panel, text="  入力・返信  ")
     tabs.add(log, text="  会話履歴  ")
+    settings = ttk.Frame(tabs, padding=16)
+    tabs.add(settings, text="  接続・設定  ")
     history = HistoryView(log)
     session.history = history
 
@@ -255,10 +280,39 @@ def main():
     ask.pack(side="left", padx=8)
     transcript = label("", 13)
     label("02   返信先 • インストール済みのモデルを選択", 10, "#125cc0")
-    models = ttk.Combobox(panel, values=MODELS, state="readonly")
+    model_row = ttk.Frame(panel)
+    model_row.pack(fill="x", pady=4)
+    models = ttk.Combobox(model_row, values=MODELS, state="readonly")
     models.set(session.model)
     models.bind("<<ComboboxSelected>>", lambda event: session.select_model(models.get()))
-    models.pack(fill="x", pady=4)
+    models.pack(side="left", fill="x", expand=True)
+    check = ttk.Button(model_row, text="接続確認", command=session.check_connection)
+    check.pack(side="right", padx=4)
+    ttk.Label(settings, text="ローカル Ollama   /   127.0.0.1:11434").pack(anchor="w")
+    ttk.Label(settings, text="モデル一覧だけを確認します。質問の再送とモデルの取得は行いません。").pack(anchor="w", pady=6)
+    diagnostic = ttk.Button(settings, text="接続確認", command=session.check_connection)
+    diagnostic.pack(anchor="w")
+    choices = {}
+    for name in MODELS:
+        button = ttk.Button(settings, command=lambda model=name: session.select_model(model))
+        button.pack(anchor="w", pady=3)
+        choices[name] = button
+    ttk.Label(settings, text="切替後は「入力・返信」で質問してください。").pack(anchor="w")
+    ttk.Separator(settings).pack(fill="x", pady=12)
+    startup = tk.BooleanVar(value=load_startup())
+    ttk.Checkbutton(settings, text="ログイン時の自動起動を希望する", variable=startup).pack(anchor="w")
+    ttk.Label(settings, text="希望設定だけを保存します。OSへの登録は行わず、自動起動しません。").pack(anchor="w", pady=4)
+
+    def save_choice():
+        try:
+            save_startup(startup.get())
+            saved.configure(text="希望設定を保存しました • " + ("オン" if startup.get() else "オフ"))
+        except (OSError, ValueError):
+            saved.configure(text="保存できませんでした。保存先を確認してください")
+
+    ttk.Button(settings, text="起動希望を保存", command=save_choice).pack(anchor="w")
+    saved = ttk.Label(settings)
+    saved.pack(anchor="w", pady=3)
     response = tk.Frame(panel, bg="white")
     answer = tk.Text(response, height=3, width=1, wrap="char", undo=False,
                      state="disabled", relief="flat", bg="#f2f7ff", fg="#183966",
@@ -315,6 +369,15 @@ def main():
             return
         park.configure(state="disabled" if tray.process else "normal")
         session.poll()
+        idle = not session.job and not tray.hidden and tray.process is None
+        for button in (check, diagnostic):
+            button.configure(state="normal" if idle else "disabled")
+        for name, button in choices.items():
+            present = name in (session.available or ())
+            state = "未確認" if session.available is None else ("導入済み" if present else "未検出")
+            action = "選択中" if name == session.model else "選択"
+            button.configure(text=f"{name}    {state}    {action}",
+                             state="normal" if idle and present and name != session.model else "disabled")
         sample.configure(state="disabled" if session.job else "readonly")
         models.configure(state="disabled" if session.job else "readonly")
         models.set(session.model)
