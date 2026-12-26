@@ -73,6 +73,19 @@ class TrayTests(unittest.TestCase):
         self.root.withdraw.assert_not_called()
         self.assertNotIn("hidden detail", self.session.status)
 
+    def test_termination_denied_still_restores_and_blocks_duplicate(self):
+        self.hide()
+        self.helper.terminate.side_effect = PermissionError()
+        self.tray.deadline = 0
+        self.tray.poll()
+        self.root.deiconify.assert_called_once()
+        self.assertFalse(self.tray.hidden or self.session.allowed or self.tray.process)
+        self.tray.park()
+        self.launch.assert_called_once()
+        self.helper.poll.return_value = 11
+        self.tray.poll()
+        self.root.destroy.assert_not_called()
+
     def test_timeout_keeps_window_visible(self):
         self.helper.stdout = io.BytesIO(b"unknown")
         self.tray.park()

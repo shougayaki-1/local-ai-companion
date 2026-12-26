@@ -21,12 +21,16 @@ class Tray:
         self.root = root
         self.session = session
         self.process = None
+        self.retired = None
         self.hidden = False
 
     def park(self):
         if self.process is not None:
             return
         self.session.consent(False)
+        if self.retired is not None and self.retired.poll() is None:
+            self.session.status = "前のトレイを終了できません • アプリを再起動してください"
+            return
         self.session.status = "全停止しました • トレイを準備中"
         try:
             self.process = launch()
@@ -85,11 +89,13 @@ class Tray:
                 self.session.status = "トレイ起動タイムアウト • 全停止中"
 
     def close(self):
-        if self.process is not None:
-            if self.process.poll() is None:
-                self.process.terminate()
-                try:
-                    self.process.wait(timeout=1)
-                except subprocess.TimeoutExpired:
-                    pass
-            self.process = None
+        process, self.process = self.process, None
+        if process is None:
+            return
+        try:
+            if process.poll() is None:
+                process.terminate()
+                process.wait(timeout=1)
+        except (OSError, subprocess.TimeoutExpired):
+            # Never leave Tk hidden or accept later commands from this helper.
+            self.retired = process
