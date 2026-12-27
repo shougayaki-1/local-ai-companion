@@ -80,6 +80,7 @@ class OfflineConversation:
         self._accepted_turns = 0
         self._memory = ShortTermMemory()
         self._memory_session: int | None = None
+        self._receiving_permit: CapturePermit | None = None
         self._ingress = VoiceIngress(self._accept_frame)
         self._commands = VoiceCommands(_ConversationPort(self), is_allowed=is_command_allowed)
 
@@ -109,7 +110,19 @@ class OfflineConversation:
         self._ingress.end_capture(permit)
 
     def receive(self, permit: CapturePermit | None, timestamp_ms: int, probe: bytes) -> bool:
-        return self._ingress.receive(permit, timestamp_ms, probe)
+        # VoiceIngress forwards synchronously. Keep the exact admitted handle
+        # through the callback, including a nested receive during reentry.
+        previous = self._receiving_permit
+        self._receiving_permit = permit
+        try:
+            return self._ingress.receive(permit, timestamp_ms, probe)
+        finally:
+            self._receiving_permit = previous
+
+    def invalidate_pending_decision(self) -> None:
+        # Replacing a capture cancels an outstanding conversation decision,
+        # but does not falsify another speaker's in-flight ASR permit.
+        self._schedule.topic_changed()
 
     def topic_changed(self) -> None:
         self._revision += 1
@@ -117,7 +130,10 @@ class OfflineConversation:
 
     def _accept_frame(self, speaker_id: str, timestamp_ms: int, probe: bytes) -> None:
         session = self._memory_session
-        if session is None:
+        permit = self._receiving_permit
+        if session is None or permit is None or permit.speaker_id != speaker_id:
+            return
+        if not self._ingress.is_capture_current(permit):
             return
         # VoiceIngress calls this only after positive human/consent checks.
         stamp = self._memory.grant(session, speaker_id, is_bot=False)
@@ -129,7 +145,8 @@ class OfflineConversation:
         except Exception:
             return
         # A helper may invalidate the local session even during this mock call.
-        if self._revision != revision or type(transcript) is not str:
+        if (self._revision != revision or not self._ingress.is_capture_current(permit)
+                or type(transcript) is not str):
             return
         text = transcript[:MAX_TEXT_CHARS].strip()
         if self._memory.append(stamp, occurred_ns=timestamp_ms * 1_000_000, text=text, is_bot=False):

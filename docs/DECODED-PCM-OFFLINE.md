@@ -47,8 +47,11 @@ operation occurs. Failures are test failures, not automatic fallback/retry.
   downmix can cancel opposing stereo channels. Three active windows minimum;
   flush after ten quiet windows or a **verified speech end**. Invalid, gapped,
   duplicate/non-monotonic or over-eight-second turns are discarded, not
-  truncated/reassembled. A new capture invalidates the old handle. Maximum
-  concurrent captures 8, positive consents 32; raw mono accumulation capped at
+  truncated/reassembled. A new capture invalidates the old handle immediately,
+  including an already-running synchronous ASR read, even before any new PCM.
+  Outstanding conversation decisions are cancelled on replacement; a different
+  speaker's still-current ASR handle is not invalidated by that replacement.
+  Maximum concurrent captures 8, positive consents 32; raw mono accumulation capped at
   8 × 8 seconds (roughly 6 MiB); transient conversion copies are extra.
 * Disconnect/remapping/unknown decoder state never flushes buffered sound.
   Call `discard_capture` and, when participant identity/membership is lost,
@@ -67,8 +70,12 @@ operation occurs. Failures are test failures, not automatic fallback/retry.
   per accepted ASR turn; unclear replies or delivery are not auto-retried. The
   existing text serializer enforces a single-line ≤100 character reply with
   no mentions. The supplied sink must remain a synthetic local double here;
-  delivery defaults disabled. No real TTS/playback, send, or playback feedback
-  isolation is implemented. The existing reading bot remains the initial TTS
+  delivery defaults disabled. The inherited TextPost channel ID is currently
+  the synthetic voice-channel placeholder, NOT an authorized Discord text
+  channel. A live adapter must resolve a distinct trusted output-channel
+  mapping, recheck membership/permissions and explicit disclosure consent,
+  and never post using the voice ID by default. No real TTS/playback, send, or
+  playback feedback isolation is implemented. The existing reading bot remains the initial TTS
   path; native TTS is not enabled by this module.
 
 ## Live blockers and acceptance still needed

@@ -79,8 +79,10 @@ class DecodedVoiceConversation:
     The independent frame gate covers in-memory buffering; OfflineConversation
     rechecks its own current capture at the complete-WAV boundary, and owns
     consent-scoped memory, scheduling, freshness and bounded text output. The
-    supplied sink is strictly a local test double for the existing TTS bot's
-    text channel, not an actual post/playback. Default delivery is disabled.
+    supplied sink is strictly a local test double, not an actual post/playback.
+    The inherited TextPost channel ID is the synthetic voice-channel placeholder;
+    it MUST NOT be routed to Discord. A future adapter needs a separately
+    authorized, verified output text-channel mapping. Default delivery is disabled.
     """
     def __init__(self, *, transcribe_wav: Callable[[bytes], str], muse: OllamaClient,
                  sink: Callable[[TextPost], bool],
@@ -189,7 +191,12 @@ class DecodedVoiceConversation:
             return None
         previous = self._captures.get(outer.speaker_id)
         if previous is not None:
+            # The old inner handle is no longer current immediately, even if
+            # its synchronous ASR callback hasn't returned and the replacement
+            # has received no frames. Cancel any outstanding decision without
+            # invalidating another speaker's still-current ASR handle.
             self._discard(previous)
+            self._flow.invalidate_pending_decision()
         inner = self._flow.begin_capture(channel_id, speaker_id, is_bot=is_bot)
         if inner is None:
             self._gate.end_capture(outer)

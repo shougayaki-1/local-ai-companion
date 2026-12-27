@@ -180,6 +180,77 @@ class DecodedAudioBridgeTests(unittest.TestCase):
         self.assertIsNone(f.flow.consider(addressed=True))
         self.assertEqual((f.calls, f.posts), ([], []))
 
+    def test_reentrant_same_speaker_capture_replacement_discards_old_asr_before_new_pcm(self):
+        replacement = []
+        def asr(_):
+            if not replacement:
+                # The old capture is still inside finish_capture -> ASR. A
+                # verified new capture replaces it but receives no PCM yet.
+                replacement.append(f.flow.begin_capture('123', 'human', is_bot=False))
+                return 'obsolete replacement result'
+            return 'fresh synthetic reply context'
+        f = LocalFixture(transcribe=asr); f.cmd('join'); old = f.capture()
+        for i in range(3): f.feed(old, i)
+        f.finish(old)
+        self.assertIsNotNone(replacement[0])
+        self.assertFalse(f.feed(old, 3))
+        self.assertIsNone(f.flow.consider(addressed=True))
+        self.assertEqual((len(f.wavs), len(f.calls), len(f.posts)), (1, 0, 0))
+        for i in range(3): f.feed(replacement[0], i)
+        f.finish(replacement[0])
+        self.assertEqual(f.flow.consider(addressed=True), PostStatus.ACKNOWLEDGED)
+        self.assertIsNone(f.flow.consider(addressed=True))
+        self.assertEqual((len(f.wavs), len(f.calls), len(f.posts)), (2, 1, 1))
+        self.assertNotIn('obsolete replacement result', f.calls[0][-1]['prompt'])
+        self.assertIn('fresh synthetic reply context', f.calls[0][-1]['prompt'])
+
+    def test_unrelated_idle_capture_begin_does_not_invalidate_current_asr(self):
+        other = []
+        def asr(_):
+            other.append(f.flow.begin_capture('123', 'other', is_bot=False))
+            return 'current context'
+        f = LocalFixture(transcribe=asr); f.cmd('join'); permit = f.capture()
+        self.assertTrue(f.flow.set_speech_consent('123', 'other', True))
+        for i in range(3): f.feed(permit, i)
+        f.finish(permit)
+        self.assertIsNotNone(other[0])
+        self.assertEqual(f.flow.consider(addressed=True), PostStatus.ACKNOWLEDGED)
+        self.assertEqual((len(f.wavs), len(f.calls), len(f.posts)), (1, 1, 1))
+
+    def test_replacing_unrelated_idle_capture_does_not_invalidate_current_asr(self):
+        replacement = []
+        def asr(_):
+            replacement.append(f.flow.begin_capture('123', 'other', is_bot=False))
+            return 'valid ASR context'
+        f = LocalFixture(transcribe=asr); f.cmd('join'); permit = f.capture()
+        old_other = f.capture('other')
+        for i in range(3): f.feed(permit, i)
+        f.finish(permit)
+        self.assertIsNotNone(replacement[0])
+        self.assertFalse(f.feed(old_other, 0, speaker='other'))
+        self.assertEqual(f.flow.consider(addressed=True), PostStatus.ACKNOWLEDGED)
+        self.assertEqual((len(f.wavs), len(f.calls), len(f.posts)), (1, 1, 1))
+
+    def test_capture_replacement_during_muse_invalidates_pending_before_any_new_pcm(self):
+        f = LocalFixture(); f.cmd('join'); permit = f.capture()
+        # Automatic silence flush retains the current stream/capture permit.
+        for i in range(3): f.feed(permit, i)
+        for i in range(3, 13): f.feed(permit, i, QUIET)
+        replacement = []
+        def replace_now():
+            replacement.append(f.flow.begin_capture('123', 'human', is_bot=False))
+            f.on_generate = None
+        f.on_generate = replace_now
+        self.assertIsNone(f.flow.consider(addressed=True))
+        self.assertIsNotNone(replacement[0])
+        self.assertFalse(f.feed(permit, 13))
+        self.assertIsNone(f.flow.consider(addressed=True))
+        self.assertEqual((len(f.wavs), len(f.calls), len(f.posts)), (1, 1, 0))
+        for i in range(3): f.feed(replacement[0], i)
+        f.finish(replacement[0])
+        self.assertEqual(f.flow.consider(addressed=True), PostStatus.ACKNOWLEDGED)
+        self.assertEqual((len(f.wavs), len(f.calls), len(f.posts)), (2, 2, 1))
+
     def test_new_utterance_start_during_muse_discards_old_reply_and_only_new_turn_can_reply(self):
         f = LocalFixture(); f.cmd('join'); old = f.capture()
         for i in range(3): f.feed(old, i)
