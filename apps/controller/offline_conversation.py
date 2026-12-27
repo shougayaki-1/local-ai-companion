@@ -69,10 +69,12 @@ class OfflineConversation:
         is_command_allowed: Callable[[VoiceCommand], bool] | None = None,
         schedule: SpeechSchedule | None = None,
         fake_delivery_enabled: bool = False,
+        output_channel_for: Callable[[str, tuple[Turn, ...]], tuple[str, int] | None] | None = None,
     ) -> None:
         self._transcribe = transcribe
         self._reason = reason
         self._output = DiscordTextOutput(sink)
+        self._output_channel_for = output_channel_for
         self._delivery_enabled = fake_delivery_enabled is True
         self._schedule = schedule if schedule is not None else SpeechSchedule()
         self._channel: str | None = None
@@ -163,6 +165,14 @@ class OfflineConversation:
         context = self._memory.context(session)
         if not context:
             return None
+        target = None
+        if self._output_channel_for is not None:
+            try:
+                target = self._output_channel_for(channel, context)
+            except Exception:
+                return None
+            if target is None:
+                return None
         ticket = self._schedule.request(addressed=addressed, speaking=speaking, fresh=fresh)
         if ticket is None:
             return None
@@ -181,4 +191,13 @@ class OfflineConversation:
             or type(decision.message) is not str
         ):
             return None
+        if self._output_channel_for is not None:
+            try:
+                current_target = self._output_channel_for(channel, context)
+            except Exception:
+                return None
+            if (target is None or current_target != target or type(target) is not tuple or len(target) != 2
+                    or type(target[0]) is not str or target[0] == channel or self._revision != revision):
+                return None
+            channel = target[0]
         return self._output.post(channel, decision.message[:2000], enabled=self._delivery_enabled)

@@ -88,12 +88,13 @@ class DecodedVoiceConversation:
                  sink: Callable[[TextPost], bool],
                  is_command_allowed: Callable[[VoiceCommand], bool] | None = None,
                  schedule: SpeechSchedule | None = None,
-                 fake_delivery_enabled: bool = False) -> None:
+                 fake_delivery_enabled: bool = False,
+                 output_channel_for: Callable[[str, tuple[Turn, ...]], tuple[str, int] | None] | None = None) -> None:
         self._reasoner = MuseShortReply(muse)
         self._addressed_turn = 0
         self._flow = OfflineConversation(transcribe=transcribe_wav, reason=self._reason,
             sink=sink, is_command_allowed=is_command_allowed, schedule=schedule,
-            fake_delivery_enabled=fake_delivery_enabled)
+            fake_delivery_enabled=fake_delivery_enabled, output_channel_for=output_channel_for)
         self._gate = VoiceIngress(self._on_frame)
         self._captures: dict[str, _Capture] = {}
         self._consented: set[str] = set()
