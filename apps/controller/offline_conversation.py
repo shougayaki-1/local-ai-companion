@@ -77,6 +77,7 @@ class OfflineConversation:
         self._schedule = schedule if schedule is not None else SpeechSchedule()
         self._channel: str | None = None
         self._revision = 0
+        self._accepted_turns = 0
         self._memory = ShortTermMemory()
         self._memory_session: int | None = None
         self._ingress = VoiceIngress(self._accept_frame)
@@ -98,6 +99,14 @@ class OfflineConversation:
         self, channel_id: str, speaker_id: str | None, *, is_bot: bool | None
     ) -> CapturePermit | None:
         return self._ingress.begin_capture(channel_id, speaker_id, is_bot=is_bot)
+
+    @property
+    def accepted_turns(self) -> int:
+        """Monotonic count of accepted ASR turns; no transcript/identity disclosure."""
+        return self._accepted_turns
+
+    def end_capture(self, permit: CapturePermit) -> None:
+        self._ingress.end_capture(permit)
 
     def receive(self, permit: CapturePermit | None, timestamp_ms: int, probe: bytes) -> bool:
         return self._ingress.receive(permit, timestamp_ms, probe)
@@ -124,6 +133,7 @@ class OfflineConversation:
             return
         text = transcript[:MAX_TEXT_CHARS].strip()
         if self._memory.append(stamp, occurred_ns=timestamp_ms * 1_000_000, text=text, is_bot=False):
+            self._accepted_turns += 1
             self._revision += 1
 
     def consider(
