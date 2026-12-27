@@ -85,18 +85,27 @@ class VoiceIngress:
         if self._permits.get(permit.speaker_id) is permit:
             del self._permits[permit.speaker_id]
 
+    def is_capture_current(self, permit: CapturePermit | None) -> bool:
+        """Identity check for a synchronous callback returning after reentry."""
+        return (
+            isinstance(permit, CapturePermit)
+            and _valid_id(permit.speaker_id)
+            and not self._paused
+            and self._channel == permit.channel_id
+            and permit.speaker_id in self._consented
+            and self._permits.get(permit.speaker_id) is permit
+        )
+
     def receive(self, permit: CapturePermit | None, timestamp_ms: int, frame: bytes) -> bool:
         """Forward immediately or drop; no audio copy, queue, log or file is kept here."""
         if (
-            not isinstance(permit, CapturePermit)
-            or self._paused
-            or self._channel != permit.channel_id
-            or self._permits.get(permit.speaker_id) is not permit
+            not self.is_capture_current(permit)
             or type(timestamp_ms) is not int
             or timestamp_ms < 0
             or type(frame) is not bytes
             or not frame
         ):
             return False
+        assert isinstance(permit, CapturePermit)  # narrowed by the current-capture check
         self._forward(permit.speaker_id, timestamp_ms, frame)
         return True
