@@ -108,6 +108,9 @@ class OfflineConversation:
         """Monotonic count of accepted ASR turns; no transcript/identity disclosure."""
         return self._accepted_turns
 
+    def is_capture_current(self, permit: CapturePermit) -> bool:
+        return self._ingress.is_capture_current(permit)
+
     def end_capture(self, permit: CapturePermit) -> None:
         self._ingress.end_capture(permit)
 
@@ -165,18 +168,24 @@ class OfflineConversation:
         context = self._memory.context(session)
         if not context:
             return None
+        revision = self._revision
+        def current_context() -> bool:
+            return (self._revision == revision and self._channel == channel
+                    and self._memory_session == session and self._memory.context(session) == context)
         target = None
         if self._output_channel_for is not None:
             try:
                 target = self._output_channel_for(channel, context)
             except Exception:
                 return None
-            if target is None:
+            if target is None or not current_context():
                 return None
         ticket = self._schedule.request(addressed=addressed, speaking=speaking, fresh=fresh)
         if ticket is None:
             return None
-        revision = self._revision
+        if not current_context():
+            self._schedule.finish(ticket, fresh=False)
+            return None
         decision = None
         try:
             decision = self._reason(context, ticket.reason)
@@ -197,7 +206,7 @@ class OfflineConversation:
             except Exception:
                 return None
             if (target is None or current_target != target or type(target) is not tuple or len(target) != 2
-                    or type(target[0]) is not str or target[0] == channel or self._revision != revision):
+                    or type(target[0]) is not str or target[0] == channel or not current_context()):
                 return None
             channel = target[0]
         return self._output.post(channel, decision.message[:2000], enabled=self._delivery_enabled)

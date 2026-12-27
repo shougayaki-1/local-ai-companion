@@ -11,6 +11,7 @@ from dataclasses import dataclass
 import json
 
 from apps.controller.offline_conversation import MockDecision, OfflineConversation
+from apps.controller.output_consent import OutputConsent
 from apps.controller.voice_commands import VoiceCommand
 from apps.worker.ollama import MUSE_GLIMMER_MODEL, OllamaClient
 from packages.conversation.discord_text import PostStatus, TextPost, format_discord_text
@@ -91,6 +92,11 @@ class DecodedVoiceConversation:
                  fake_delivery_enabled: bool = False,
                  output_channel_for: Callable[[str, tuple[Turn, ...]], tuple[str, int] | None] | None = None) -> None:
         self._reasoner = MuseShortReply(muse)
+        self._strict_output = output_channel_for
+        self._lifecycle = 0
+        self._grant_revision = 0
+        self._grant_stamps: dict[str, int] = {}
+        self._guild: str | None = None
         self._addressed_turn = 0
         self._flow = OfflineConversation(transcribe=transcribe_wav, reason=self._reason,
             sink=sink, is_command_allowed=is_command_allowed, schedule=schedule,
@@ -125,7 +131,13 @@ class DecodedVoiceConversation:
 
     def dispatch(self, command: VoiceCommand) -> str:
         status = self._flow.dispatch(command)
+        if status in {"joined", "left", "paused", "resumed"}:
+            self._lifecycle += 1
+            if type(self._strict_output) is OutputConsent:
+                self._strict_output.clear()
         if status == "joined":
+            self._guild = command.guild_id
+            self._grant_stamps.clear()
             channel = command.actor_voice_channel_id
             assert channel is not None  # verified by VoiceCommands
             # Both ports are internal and share the same explicit command.
@@ -139,6 +151,8 @@ class DecodedVoiceConversation:
             self._paused = False
             self._addressed_turn = self._flow.accepted_turns
         elif status == "left":
+            self._guild = None
+            self._grant_stamps.clear()
             self._clear()
             self._gate.leave()
             self._channel = None
@@ -164,6 +178,10 @@ class DecodedVoiceConversation:
             return False
         if not self._gate.set_speech_consent(channel_id, speaker_id, granted):
             return False
+        self._grant_revision += 1
+        self._grant_stamps.pop(speaker_id, None)
+        if type(self._strict_output) is OutputConsent:
+            self._strict_output.set(speaker_id, False)
         if granted is False:
             capture = self._captures.get(speaker_id)
             if capture is not None:
@@ -180,7 +198,28 @@ class DecodedVoiceConversation:
             return False
         if granted is True:
             self._consented.add(speaker_id)
+            self._grant_stamps[speaker_id] = self._grant_revision
         return True
+
+    def strict_lifecycle(self, guild_id: str, channel_id: str, policy: OutputConsent) -> int | None:
+        if (self._guild != guild_id or self._channel != channel_id or self._paused
+                or self._strict_output is not policy or not policy.matches(guild_id, channel_id)):
+            return None
+        return self._lifecycle
+
+    def strict_grant(self, guild_id: str, channel_id: str, speaker_id: str,
+                     policy: OutputConsent) -> tuple[int, int] | None:
+        lifecycle = self.strict_lifecycle(guild_id, channel_id, policy)
+        grant = self._grant_stamps.get(speaker_id)
+        if lifecycle is None or grant is None or speaker_id not in self._consented:
+            return None
+        return lifecycle, grant
+
+    def strict_capture_current(self, permit: CapturePermit) -> bool:
+        capture = self._captures.get(permit.speaker_id)
+        return (capture is not None and capture.outer is permit
+                and self._gate.is_capture_current(permit)
+                and self._flow.is_capture_current(capture.inner))
 
     def begin_capture(self, channel_id: str, speaker_id: str | None, *, is_bot: bool | None) -> CapturePermit | None:
         if type(speaker_id) is not str:
