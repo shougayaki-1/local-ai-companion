@@ -12,6 +12,7 @@ from typing import Protocol
 
 from apps.controller.decoded_voice_conversation import DecodedVoiceConversation
 from apps.controller.output_consent import OutputConsent
+from apps.controller.native_owner_state import FreshSession, MemberBinding, NativeOwnerState, OwnerSnapshot
 from packages.speech.decoded_pcm import FRAME_BYTES
 from packages.memory.short_term import Turn
 from packages.speech.voice_ingress import CapturePermit
@@ -19,55 +20,20 @@ from packages.speech.voice_ingress import CapturePermit
 MAX_SOURCES = 8
 MAX_QUEUE = 32
 MAX_OPUS_BYTES = 4000
-OPUS_SILENCE = b'\xf8\xff\xfe'
-
-
-class Stats(Protocol):
-    successes: int
-    failures: int
-    passthroughs: int
-
-
-class DaveSession(Protocol):
-    ready: bool
-    epoch: int | None
-    channel_id: int
-    def can_passthrough(self, user_id: int) -> bool: ...
-    def get_decryption_stats(self, user_id: int, media_type: object) -> Stats | None: ...
-    def decrypt(self, user_id: int, media_type: object, packet: bytes) -> bytes: ...
 
 
 class Decoder(Protocol):
     def decode(self, data: bytes, *, fec: bool) -> bytes: ...
 
 
-@dataclass(frozen=True, slots=True)
-class FreshSession:
-    """Trusted synthetic factory receipt, not per-packet cryptographic epoch proof.
-
-    Native davey may accept a historical ratchet. This receipt must originate
-    from exclusive ownership of a newly created session, first MLS epoch=1,
-    no reset/reinit/rekey/transition. The upstream real owner is unimplemented.
-    `generation` changes before *any* transition, even if epoch returns to 1.
-    """
-    native: DaveSession
-    generation: int
-
-
-@dataclass(frozen=True, slots=True)
-class MemberBinding:
-    guild_id: int
-    voice_id: int
-    user_id: int
-    ssrc: int
-    generation: int
-    is_bot: bool
+OPUS_SILENCE = b'\xf8\xff\xfe'
 
 
 @dataclass(frozen=True, slots=True)
 class _Admission:
     binding: MemberBinding
     grant: tuple[int, int]
+    owner: OwnerSnapshot
 
 
 @dataclass(slots=True)
@@ -84,12 +50,12 @@ class StrictNativeVoice:
     fresh native session/identity receipts. Real transport is not wired.
     """
     def __init__(self, *, flow: DecodedVoiceConversation, guild_id: int, voice_id: int,
-                 resolve: Callable[[int], MemberBinding | None],
-                 fresh_session: FreshSession,
-                 current_fresh_session: Callable[[], FreshSession | None],
+                 owner: NativeOwnerState, fresh_session: FreshSession,
                  audio_media_type: object, new_decoder: Callable[[], Decoder],
                  output_consent: OutputConsent) -> None:
-        if (type(output_consent) is not OutputConsent or type(fresh_session) is not FreshSession
+        if (type(output_consent) is not OutputConsent or type(owner) is not NativeOwnerState
+                or not output_consent.owns(owner) or type(fresh_session) is not FreshSession
+                or owner.snapshot().fresh is not fresh_session
                 or type(fresh_session.generation) is not int or fresh_session.generation < 0
                 or type(guild_id) is not int or not 0 < guild_id < 2**64
                 or type(voice_id) is not int or not 0 < voice_id < 2**64):
@@ -101,9 +67,9 @@ class StrictNativeVoice:
         self._lifecycle = flow.strict_lifecycle(str(guild_id), str(voice_id), output_consent)
         if self._lifecycle is None:
             raise ValueError('joined strict flow with same output policy required')
-        self._resolve = resolve
+        self._owner = owner
+        self._owner_baseline = owner.snapshot()
         self._fresh = fresh_session
-        self._session = current_fresh_session
         self._media = audio_media_type
         self._new_decoder = new_decoder
         self._sources: dict[int, _Source] = {}
@@ -117,18 +83,20 @@ class StrictNativeVoice:
 
     def _output_current(self, context: tuple[Turn, ...]) -> bool:
         revision = self._revision
+        owner = self._owner.snapshot()
         for speaker in {turn.speaker_id for turn in context}:
             matches = [b for b in self._bindings.values() if str(b.user_id) == speaker]
             if len(matches) != 1:
                 return False
             binding = matches[0]
             grant = self._consent.get(binding.user_id)
-            if grant is None or not self._valid(_Admission(binding, grant), revision):
+            if grant is None or not self._valid(_Admission(binding, grant, owner), revision):
                 return False
-        return self._live() and self._revision == revision
+        return self._live() and self._revision == revision and self._owner.snapshot() is owner
 
     def _live(self) -> bool:
-        return (not self._closed and self._flow.strict_lifecycle(str(self._guild), str(self._voice), self._policy) == self._lifecycle)
+        return (not self._closed and self._owner.snapshot() is self._owner_baseline
+                and self._flow.strict_lifecycle(str(self._guild), str(self._voice), self._policy) == self._lifecycle)
 
     def _grant(self, user_id: int) -> tuple[int, int] | None:
         if not self._live():
@@ -176,7 +144,7 @@ class StrictNativeVoice:
     def close(self) -> None:
         if self._closed:
             return
-        live = self._live()
+        live = self._flow.strict_lifecycle(str(self._guild), str(self._voice), self._policy) == self._lifecycle
         self._closed = True
         self._revision += 1
         if live:
@@ -193,7 +161,7 @@ class StrictNativeVoice:
     def _binding(self, ssrc: int) -> MemberBinding | None:
         if not self._live() or type(ssrc) is not int or not 0 < ssrc < 2**32:
             return None
-        binding = self._resolve(ssrc)
+        binding = next((b for b in self._owner.snapshot().bindings if b.ssrc == ssrc), None)
         old = self._bindings.get(ssrc)
         if old is not None and old != binding:
             self.invalidate(ssrc)
@@ -208,7 +176,7 @@ class StrictNativeVoice:
         return binding
 
     def _native_current(self) -> bool:
-        return self._session() is self._fresh and self._native_shape()
+        return self._owner.snapshot().fresh is self._fresh and self._native_shape()
 
     def _native_shape(self) -> bool:
         session = self._fresh.native
@@ -218,7 +186,7 @@ class StrictNativeVoice:
 
     def _valid(self, admission: _Admission, revision: int) -> bool:
         binding = admission.binding
-        if not self._live() or self._revision != revision:
+        if not self._live() or self._revision != revision or self._owner.snapshot() is not admission.owner:
             return False
         if not self._native_current():
             self.close()
@@ -229,17 +197,19 @@ class StrictNativeVoice:
             self.close()
             return False
         current = self._grant(binding.user_id)
-        return (self._live() and self._revision == revision and current == admission.grant and self._consent.get(binding.user_id) == admission.grant
-                and self._fresh.native.ready is True and self._fresh.native.epoch == 1)
+        return (self._live() and self._revision == revision and current == admission.grant
+                and self._consent.get(binding.user_id) == admission.grant
+                and self._owner.snapshot() is admission.owner)
 
     def _admit(self, ssrc: int, revision: int) -> _Admission | None:
+        owner = self._owner.snapshot()
         binding = self._binding(ssrc)
-        if binding is None or self._revision != revision:
+        if binding is None or self._revision != revision or self._owner.snapshot() is not owner:
             return None
         grant = self._grant(binding.user_id)
         if grant is None or self._consent.get(binding.user_id) != grant:
             return None
-        admission = _Admission(binding, grant)
+        admission = _Admission(binding, grant, owner)
         if not self._valid(admission, revision):
             return None
         if ssrc not in self._bindings and (len(self._bindings) >= 32 or any(b.user_id == binding.user_id for b in self._bindings.values())):

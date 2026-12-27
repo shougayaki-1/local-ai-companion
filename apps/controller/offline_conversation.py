@@ -69,7 +69,7 @@ class OfflineConversation:
         is_command_allowed: Callable[[VoiceCommand], bool] | None = None,
         schedule: SpeechSchedule | None = None,
         fake_delivery_enabled: bool = False,
-        output_channel_for: Callable[[str, tuple[Turn, ...]], tuple[str, int] | None] | None = None,
+        output_channel_for: Callable[[str, tuple[Turn, ...]], tuple[str, int, int] | None] | None = None,
     ) -> None:
         self._transcribe = transcribe
         self._reason = reason
@@ -205,7 +205,7 @@ class OfflineConversation:
                 current_target = self._output_channel_for(channel, context)
             except Exception:
                 return None
-            if (target is None or current_target != target or type(target) is not tuple or len(target) != 2
+            if (target is None or current_target != target or type(target) is not tuple or len(target) != 3
                     or type(target[0]) is not str or target[0] == channel or not current_context()):
                 return None
             channel = target[0]

@@ -90,7 +90,7 @@ class DecodedVoiceConversation:
                  is_command_allowed: Callable[[VoiceCommand], bool] | None = None,
                  schedule: SpeechSchedule | None = None,
                  fake_delivery_enabled: bool = False,
-                 output_channel_for: Callable[[str, tuple[Turn, ...]], tuple[str, int] | None] | None = None) -> None:
+                 output_channel_for: Callable[[str, tuple[Turn, ...]], tuple[str, int, int] | None] | None = None) -> None:
         self._reasoner = MuseShortReply(muse)
         self._strict_output = output_channel_for
         self._lifecycle = 0
